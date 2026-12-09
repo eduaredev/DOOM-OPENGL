@@ -1,11 +1,18 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
-
 #include "sprite.h"
-
 #ifndef GL_CLAMP_TO_EDGE
 #define GL_CLAMP_TO_EDGE 0x812F
 #endif
+
+static int readGrab(const char *path, int *ox, int *oy);
+static int existeArchivo(const char *path);
+static Sprite cargarRuta(const char *path, int defOx, int defOy, int centrado);
+Sprite loadSprite(const char *name, int defOx, int defOy);
+Sprite loadSpriteMundo(const char *name);
+void cargarRotaciones(const char *prefijo, char cuadro, Sprite out[8]);
+void drawPSprite(const Sprite *s, float sx, float sy);
+void drawBillboard(const Sprite *s, float x, float y, float z, float escala);
 
 static int readGrab(const char *path, int *ox, int *oy)
 {

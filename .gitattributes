@@ -1,2 +1,4 @@
 *.h linguist-language=C
+*.exe
+*.o
 bin/stb_image.h linguist-vendored

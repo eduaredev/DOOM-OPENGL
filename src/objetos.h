@@ -11,6 +11,12 @@ typedef enum
 
 typedef enum
 {
+    BOTIQUIN_CHICO,
+    BOTIQUIN_GRANDE
+} TipoBotiquin;
+
+typedef enum
+{
     EF_HUMO,
     EF_SANGRE
 } TipoEfecto;
@@ -25,5 +31,8 @@ float rayoBarriles(float ox, float oz, float dx, float dz, float maxd, int *golp
 void actualizarObjetos(float tics);
 void dibujarObjetos(void);
 void empujarJugadorObjetos(void);
+void lucesObjetos(void);
+void agregarBotiquin(TipoBotiquin tipo, float x, float z);
+void recogerBotiquines(void);
 
 #endif

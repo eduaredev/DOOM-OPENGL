@@ -1,5 +1,7 @@
 #include "arma.h"
 #include "sprite.h"
+#include "iluminacion.h"
+#include "tienda.h"
 
 typedef enum
 {
@@ -12,8 +14,8 @@ typedef enum
 } WState;
 
 int balas = CARGADOR;
+int balasMetralleta = CARGADOR_METRALLETA;
 TipoArma armaActual = ARMA_PISTOLA;
-
 static TipoArma armaDeseada = ARMA_PISTOLA;
 static WState wState = W_READY;
 static float wTics = 0;
@@ -21,12 +23,43 @@ static float flashTics = 0;
 static float bajarCambio = 0.0f;
 static int recargando = 0;
 static float tRecarga = 0.0f;
-
+static TipoArma armaGuardada = ARMA_PISTOLA;
+static int encendida = 1;
+static int soltar = 0;
 static Sprite sPisA, sPisB, sPisC, sFlash;
 static Sprite sPung[4];
-
+static Sprite sChg[2], sChgF[2];
+static int cuadroFogonazo = 0;
 static const int durPistola[] = {0, 4, 6, 4, 5};
 static const int durMano[] = {0, 4, 4, 5, 4, 5};
+static const int durMetralleta[] = {0, 4, 4};
+
+void cargarArma(void);
+static int ultimoPaso(void);
+static int duracion(WState s);
+static int *municion(void);
+static int capacidad(void);
+static int usaBalas(void);
+static void accionArma(void);
+static void setWeapon(WState s);
+void cambiarArma(TipoArma arma);
+void alternarArma(void);
+void forzarLinterna(int activar);
+void reiniciarArmas(void);
+void alternarLinterna(void);
+int linternaEncendida(void);
+int armaFogonazo(void);
+void iniciarRecarga(void);
+void tickWeapon(float tics, int fireHeld);
+void tickRecarga(float dt);
+static void offsetRecarga(float *bajar, float *girar);
+static void color3(int r, int g, int b);
+static void rect(float x0, float y0, float x1, float y1);
+static void quad(float a, float b, float c, float d, float e, float f, float g, float h);
+static void ellipse(float cx, float cy, float rx, float ry);
+static void resplandor(float cx, float cy, float rx, float ry, float alfa);
+static void drawShapeHand(float ox, float oy, int flash);
+void dibujarArma(float balanceo, float cant_balanceo);
 
 void cargarArma(void)
 {
@@ -38,21 +71,52 @@ void cargarArma(void)
     sPung[1] = loadSprite("pungb0", -77, -102);
     sPung[2] = loadSprite("pungc0", -69, -84);
     sPung[3] = loadSprite("pungd0", -63, -71);
+    sChg[0] = loadSprite("chgga0", -107, -117);
+    sChg[1] = loadSprite("chggb0", -107, -121);
+    sChgF[0] = loadSprite("chgfa0", -126, -98);
+    sChgF[1] = loadSprite("chgfb0", -128, -111);
 }
 
 static int ultimoPaso(void)
 {
+    if (armaActual == ARMA_METRALLETA)
+        return W_FIRE2;
     return armaActual == ARMA_PISTOLA ? W_FIRE4 : W_FIRE5;
 }
 
 static int duracion(WState s)
 {
+    if (armaActual == ARMA_METRALLETA)
+        return durMetralleta[s];
     return armaActual == ARMA_PISTOLA ? durPistola[s] : durMano[s];
+}
+
+static int *municion(void)
+{
+    return armaActual == ARMA_METRALLETA ? &balasMetralleta : &balas;
+}
+
+static int capacidad(void)
+{
+    return armaActual == ARMA_METRALLETA ? CARGADOR_METRALLETA : CARGADOR;
+}
+
+static int usaBalas(void)
+{
+    return armaActual == ARMA_PISTOLA || armaActual == ARMA_METRALLETA;
 }
 
 static void accionArma(void)
 {
-    if (armaActual == ARMA_PISTOLA)
+    if (armaActual == ARMA_METRALLETA)
+    {
+        if (balasMetralleta <= 0)
+            return;
+        flashTics = 4;
+        balasMetralleta--;
+        ataqueJugador(64.0f, 5 * (rand() % 3 + 1), 0);
+    }
+    else if (armaActual == ARMA_PISTOLA)
     {
         flashTics = 7;
         balas--;
@@ -60,7 +124,7 @@ static void accionArma(void)
     }
     else
     {
-        ataqueJugador(2.0f, (rand() % 10 + 1) * 2, 1);
+        usarMano();
     }
 }
 
@@ -68,18 +132,76 @@ static void setWeapon(WState s)
 {
     wState = s;
     wTics = (float)duracion(s);
-    if (s == W_FIRE2)
+    if (armaActual == ARMA_METRALLETA && (s == W_FIRE1 || s == W_FIRE2))
+    {
+        cuadroFogonazo = s == W_FIRE1 ? 0 : 1;
+        accionArma();
+    }
+    else if (s == W_FIRE2)
         accionArma();
 }
 
 void cambiarArma(TipoArma arma)
 {
+    if (armaActual == ARMA_LINTERNA)
+        return;
+    if (arma == ARMA_METRALLETA && !tieneObjeto(OBJ_METRALLETA))
+    {
+        mostrarMensaje("No tienes la metralleta. Se vende en la tienda del lobby");
+        return;
+    }
     armaDeseada = arma;
 }
 
 void alternarArma(void)
 {
-    armaDeseada = armaDeseada == ARMA_PISTOLA ? ARMA_MANO : ARMA_PISTOLA;
+    if (armaActual == ARMA_LINTERNA)
+        return;
+    if (armaDeseada == ARMA_PISTOLA)
+        armaDeseada = ARMA_MANO;
+    else if (armaDeseada == ARMA_MANO && tieneObjeto(OBJ_METRALLETA))
+        armaDeseada = ARMA_METRALLETA;
+    else
+        armaDeseada = ARMA_PISTOLA;
+}
+
+void forzarLinterna(int activar)
+{
+    if (activar && armaActual != ARMA_LINTERNA)
+    {
+        armaGuardada = armaActual;
+        armaActual = armaDeseada = ARMA_LINTERNA;
+        encendida = 1;
+    }
+    else if (!activar && armaActual == ARMA_LINTERNA)
+        armaActual = armaDeseada = armaGuardada;
+    wState = W_READY;
+    recargando = 0;
+    flashTics = 0;
+    bajarCambio = 96.0f;
+}
+
+void reiniciarArmas(void)
+{
+    armaActual = armaDeseada = armaGuardada = ARMA_PISTOLA;
+    balas = CARGADOR;
+    balasMetralleta = CARGADOR_METRALLETA;
+    wState = W_READY;
+    recargando = 0;
+    flashTics = 0;
+    bajarCambio = 96.0f;
+    encendida = 1;
+}
+
+void alternarLinterna(void)
+{
+    if (armaActual == ARMA_LINTERNA)
+        encendida = !encendida;
+}
+
+int linternaEncendida(void)
+{
+    return armaActual == ARMA_LINTERNA && encendida;
 }
 
 int armaFogonazo(void)
@@ -89,7 +211,7 @@ int armaFogonazo(void)
 
 void iniciarRecarga(void)
 {
-    if (armaActual != ARMA_PISTOLA || recargando || balas == CARGADOR || wState != W_READY || bajarCambio > 0)
+    if (!usaBalas() || recargando || *municion() == capacidad() || wState != W_READY || bajarCambio > 0)
         return;
     recargando = 1;
     tRecarga = 0.0f;
@@ -118,11 +240,17 @@ void tickWeapon(float tics, int fireHeld)
         return;
     }
 
+    if (armaActual == ARMA_LINTERNA)
+        return;
+    if (!fireHeld)
+        soltar = 0;
     if (wState == W_READY)
     {
-        if (fireHeld && !recargando)
+        if (fireHeld && !recargando && !(armaActual == ARMA_MANO && soltar))
         {
-            if (armaActual == ARMA_MANO || balas > 0)
+            if (armaActual == ARMA_MANO)
+                soltar = 1;
+            if (armaActual == ARMA_MANO || *municion() > 0)
                 setWeapon(W_FIRE1);
             else
                 iniciarRecarga();
@@ -134,7 +262,7 @@ void tickWeapon(float tics, int fireHeld)
     {
         if ((int)wState == ultimoPaso())
         {
-            if (fireHeld && (armaActual == ARMA_MANO || balas > 0) && armaDeseada == armaActual)
+            if (fireHeld && usaBalas() && *municion() > 0 && armaDeseada == armaActual)
                 setWeapon(W_FIRE1);
             else
                 wState = W_READY;
@@ -149,8 +277,8 @@ void tickRecarga(float dt)
     if (!recargando)
         return;
     tRecarga += dt;
-    if (balas < CARGADOR && tRecarga >= T_BAJAR + T_CAMBIO * 0.5f)
-        balas = CARGADOR;
+    if (*municion() < capacidad() && tRecarga >= T_BAJAR + T_CAMBIO * 0.5f)
+        *municion() = capacidad();
     if (tRecarga >= T_BAJAR + T_CAMBIO + T_SUBIR)
         recargando = 0;
 }
@@ -215,6 +343,21 @@ static void ellipse(float cx, float cy, float rx, float ry)
     glEnd();
 }
 
+static void resplandor(float cx, float cy, float rx, float ry, float alfa)
+{
+    int i;
+    glBegin(GL_TRIANGLE_FAN);
+    glColor4f(1.0f, 0.95f, 0.75f, alfa);
+    glVertex2f(cx, cy);
+    glColor4f(1.0f, 0.9f, 0.6f, 0.0f);
+    for (i = 0; i <= 24; i++)
+    {
+        float a = i / 24.0f * 2 * PI;
+        glVertex2f(cx + cosf(a) * rx, cy + sinf(a) * ry);
+    }
+    glEnd();
+}
+
 static void drawShapeHand(float ox, float oy, int flash)
 {
     glPushMatrix();
@@ -256,14 +399,24 @@ void dibujarArma(float balanceo, float cant_balanceo)
     float bob = 8.0f * cant_balanceo;
     float sx = 1.0f + cosf(balanceo) * bob;
     float sy = 32.0f + fabsf(sinf(balanceo)) * bob;
-    float bajar, girar;
+    float bajar, girar, luz[3];
     const Sprite *frame;
     int listo;
 
     offsetRecarga(&bajar, &girar);
     sy += bajar + bajarCambio;
 
-    if (armaActual == ARMA_PISTOLA)
+    if (armaActual == ARMA_LINTERNA)
+    {
+        frame = &sPisA;
+        listo = sPisA.ok;
+    }
+    else if (armaActual == ARMA_METRALLETA)
+    {
+        frame = &sChg[wState == W_FIRE2 ? 1 : 0];
+        listo = sChg[0].ok && sChg[1].ok;
+    }
+    else if (armaActual == ARMA_PISTOLA)
     {
         if (wState == W_READY)
             frame = &sPisA;
@@ -297,14 +450,39 @@ void dibujarArma(float balanceo, float cant_balanceo)
         glEnable(GL_TEXTURE_2D);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glColor3f(1, 1, 1);
+        luzEn(px, ALTURA_OJO, pz, 0, 0, 0, 0, 0, luz);
+        if (armaActual == ARMA_LINTERNA)
+        {
+            float k = encendida ? 0.75f : 0.3f;
+            luz[0] = luz[1] = luz[2] = k;
+        }
+        else
+        {
+            luz[0] += 0.3f;
+            luz[1] += 0.3f;
+            luz[2] += 0.3f;
+        }
+        colorIluminado(1, 1, 1, luz);
+        if (jugadorInvisible())
+            glColor4f(0.25f, 0.28f, 0.38f, 0.45f);
         drawPSprite(frame, sx, sy);
+        glColor3f(1, 1, 1);
+        if (armaActual == ARMA_METRALLETA && flashTics > 0 && sChgF[cuadroFogonazo].ok)
+            drawPSprite(&sChgF[cuadroFogonazo], sx, sy);
+        if (armaActual == ARMA_LINTERNA && encendida)
+        {
+            glDisable(GL_TEXTURE_2D);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+            resplandor(sx + 159.0f, sy + 104.0f, 34, 22, 0.45f);
+            resplandor(sx + 159.0f, sy + 104.0f, 10, 7, 0.8f);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        }
         if (armaActual == ARMA_PISTOLA && flashTics > 0 && sFlash.ok)
             drawPSprite(&sFlash, sx, sy);
         glDisable(GL_BLEND);
         glDisable(GL_TEXTURE_2D);
     }
-    else if (armaActual == ARMA_PISTOLA)
+    else if (armaActual == ARMA_PISTOLA || armaActual == ARMA_LINTERNA)
     {
         drawShapeHand(sx - 1, sy - 28 - (wState == W_FIRE2 ? 6 : 0), flashTics > 0);
     }

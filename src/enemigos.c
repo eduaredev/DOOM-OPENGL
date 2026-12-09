@@ -1,7 +1,8 @@
 #include "enemigos.h"
 #include "sprite.h"
 #include "escenario.h"
-
+#include "niveles.h"
+#include "iluminacion.h"
 #define MAX_ENEMIGOS 32
 #define MAX_BOLAS 32
 #define RADIO_ENEMIGO (20.0f * DU)
@@ -23,12 +24,41 @@ typedef struct
     int viva, cuadro, danio;
 } Bola;
 
-static DatosEnemigo datos[2];
+static DatosEnemigo datos[3];
+static float velocidadAcechador = 3.0f;
+static int flujo[MAX_MAPA_H][MAX_MAPA_W];
 static Enemigo enemigos[MAX_ENEMIGOS];
 static int nEnemigos;
 static Bola bolas[MAX_BOLAS];
 static int nBolas;
 static Sprite sBola[5];
+
+void cargarEnemigos(void);
+void reiniciarEnemigos(void);
+void acelerarAcechador(void);
+float distanciaAcechador(void);
+void agregarEnemigo(TipoEnemigo tipo, float x, float z);
+void agregarGuardian(float x, float z, int llave);
+static int teVe(const Enemigo *e);
+Enemigo *obtenerEnemigo(int i);
+int enemigosTotales(void);
+int enemigosVivos(void);
+static float anguloDoom(float dx, float dz);
+static void lanzarBola(float x, float z, float tx, float tz, int danio);
+void danarEnemigo(int i, int danio);
+void despertarEnemigos(float x, float z, float radio);
+void danioRadialEnemigos(float x, float z, float radio);
+float rayoEnemigos(float ox, float oz, float dx, float dz, float maxd, int *golpeado);
+void empujarJugadorEnemigos(void);
+static void disparoEnemigo(Enemigo *e);
+static void calcularFlujo(void);
+static void moverEnemigo(Enemigo *e, float dt);
+static void separarEnemigos(void);
+static void actualizarBolas(float tics, float dt);
+void actualizarEnemigos(float tics, float dt);
+static int rotacion(const Enemigo *e);
+void dibujarEnemigos(void);
+void lucesEnemigos(void);
 
 void cargarEnemigos(void)
 {
@@ -77,6 +107,11 @@ void cargarEnemigos(void)
         im->muerte[f] = loadSpriteMundo(nombre);
     }
 
+    datos[ET_ACECHADOR] = *im;
+    datos[ET_ACECHADOR].vida = 1000000;
+    datos[ET_ACECHADOR].probDolor = 0;
+    datos[ET_ACECHADOR].velocidad = 3.0f;
+
     for (f = 0; f < 5; f++)
     {
         snprintf(nombre, sizeof nombre, "bal1%c0", 'a' + f);
@@ -88,6 +123,21 @@ void reiniciarEnemigos(void)
 {
     nEnemigos = 0;
     nBolas = 0;
+    velocidadAcechador = 3.0f;
+}
+
+void acelerarAcechador(void)
+{
+    velocidadAcechador += 0.6f;
+}
+
+float distanciaAcechador(void)
+{
+    int i;
+    for (i = 0; i < nEnemigos; i++)
+        if (enemigos[i].tipo == ET_ACECHADOR)
+            return hypotf(enemigos[i].x - px, enemigos[i].z - pz);
+    return -1.0f;
 }
 
 void agregarEnemigo(TipoEnemigo tipo, float x, float z)
@@ -103,6 +153,35 @@ void agregarEnemigo(TipoEnemigo tipo, float x, float z)
     e->vida = datos[tipo].vida;
     e->estado = E_QUIETO;
     e->ang = aleatorio() * 2 * PI;
+    e->inicioX = x;
+    e->inicioZ = z;
+    e->llave = -1;
+    e->escala = tipo == ET_ACECHADOR ? 1.35f : 1.0f;
+    if (tipo == ET_ACECHADOR)
+    {
+        e->estado = E_PERSEGUIR;
+        e->espera = 4.0f;
+    }
+}
+
+void agregarGuardian(float x, float z, int llave)
+{
+    Enemigo *e;
+    agregarEnemigo(ET_IMP, x, z);
+    e = &enemigos[nEnemigos - 1];
+    e->vida = 120;
+    e->llave = llave;
+    e->escala = 1.25f;
+}
+
+static int teVe(const Enemigo *e)
+{
+    float dist = hypotf(px - e->x, pz - e->z);
+    if (jugadorInvisible())
+        return 0;
+    if (jugadorOculto() && dist > 2.5f)
+        return 0;
+    return 1;
 }
 
 Enemigo *obtenerEnemigo(int i)
@@ -110,11 +189,16 @@ Enemigo *obtenerEnemigo(int i)
     return &enemigos[i];
 }
 
+int enemigosTotales(void)
+{
+    return nEnemigos;
+}
+
 int enemigosVivos(void)
 {
     int i, n = 0;
     for (i = 0; i < nEnemigos; i++)
-        if (enemigos[i].estado < E_MURIENDO)
+        if (enemigos[i].estado < E_MURIENDO && enemigos[i].tipo != ET_ACECHADOR)
             n++;
     return n;
 }
@@ -146,7 +230,7 @@ static void lanzarBola(float x, float z, float tx, float tz, int danio)
 void danarEnemigo(int i, int danio)
 {
     Enemigo *e = &enemigos[i];
-    if (e->estado >= E_MURIENDO)
+    if (e->estado >= E_MURIENDO || e->tipo == ET_ACECHADOR)
         return;
     e->vida -= danio;
     if (e->vida <= 0)
@@ -154,6 +238,11 @@ void danarEnemigo(int i, int danio)
         e->estado = E_MURIENDO;
         e->cuadro = 0;
         e->tics = 5;
+        if (e->llave >= 0)
+        {
+            enemigoSoltoLlave(e->llave, e->x, e->z);
+            e->llave = -1;
+        }
         return;
     }
     if (e->estado == E_QUIETO)
@@ -169,7 +258,7 @@ void despertarEnemigos(float x, float z, float radio)
 {
     int i;
     for (i = 0; i < nEnemigos; i++)
-        if (enemigos[i].estado == E_QUIETO && hypotf(enemigos[i].x - x, enemigos[i].z - z) < radio)
+        if (enemigos[i].estado == E_QUIETO && hypotf(enemigos[i].x - x, enemigos[i].z - z) < radio && lineaDeVista(x, z, enemigos[i].x, enemigos[i].z))
             enemigos[i].estado = E_PERSEGUIR;
 }
 
@@ -179,7 +268,7 @@ void danioRadialEnemigos(float x, float z, float radio)
     for (i = 0; i < nEnemigos; i++)
     {
         float d = hypotf(enemigos[i].x - x, enemigos[i].z - z);
-        if (d < radio)
+        if (d < radio && lineaDeVista(x, z, enemigos[i].x, enemigos[i].z))
             danarEnemigo(i, (int)((radio - d) / DU));
     }
 }
@@ -192,7 +281,7 @@ float rayoEnemigos(float ox, float oz, float dx, float dz, float maxd, int *golp
     for (i = 0; i < nEnemigos; i++)
     {
         float vx, vz, t, p2, r = RADIO_ENEMIGO * 1.3f;
-        if (enemigos[i].estado >= E_MURIENDO)
+        if (enemigos[i].estado >= E_MURIENDO || enemigos[i].tipo == ET_ACECHADOR)
             continue;
         vx = enemigos[i].x - ox;
         vz = enemigos[i].z - oz;
@@ -215,7 +304,7 @@ void empujarJugadorEnemigos(void)
     for (i = 0; i < nEnemigos; i++)
     {
         float dx, dz, d, m = RADIO_JUGADOR + RADIO_ENEMIGO;
-        if (enemigos[i].estado >= E_MURIENDO)
+        if (enemigos[i].estado >= E_MURIENDO || enemigos[i].tipo == ET_ACECHADOR)
             continue;
         dx = px - enemigos[i].x;
         dz = pz - enemigos[i].z;
@@ -231,12 +320,16 @@ void empujarJugadorEnemigos(void)
 static void disparoEnemigo(Enemigo *e)
 {
     float dist = hypotf(px - e->x, pz - e->z);
+    if (!teVe(e))
+        return;
     if (e->tipo == ET_ZOMBIE)
     {
         float prob = 0.9f - dist * 0.035f;
         if (prob < 0.25f)
             prob = 0.25f;
         e->luzDisparo = 4;
+        if (!lineaDeVista(e->x, e->z, px, pz))
+            return;
         if (aleatorio() < prob)
             danarJugador(3 * (rand() % 5 + 1));
     }
@@ -249,14 +342,76 @@ static void disparoEnemigo(Enemigo *e)
     }
 }
 
+static void calcularFlujo(void)
+{
+    static int colaX[MAX_MAPA_W * MAX_MAPA_H], colaZ[MAX_MAPA_W * MAX_MAPA_H];
+    static const int DX[4] = {1, -1, 0, 0}, DZ[4] = {0, 0, 1, -1};
+    int inicio = 0, fin = 0, x, z, k;
+    for (z = 0; z < mapaH; z++)
+        for (x = 0; x < mapaW; x++)
+            flujo[z][x] = 9999;
+    x = celdaDe(px);
+    z = celdaDe(pz);
+    if (x < 0 || z < 0 || x >= mapaW || z >= mapaH)
+        return;
+    flujo[z][x] = 0;
+    colaX[fin] = x;
+    colaZ[fin++] = z;
+    while (inicio < fin)
+    {
+        int cx = colaX[inicio], cz = colaZ[inicio++];
+        for (k = 0; k < 4; k++)
+        {
+            int nx = cx + DX[k], nz = cz + DZ[k];
+            if (esPared(nx, nz) || flujo[nz][nx] != 9999)
+                continue;
+            flujo[nz][nx] = flujo[cz][cx] + 1;
+            colaX[fin] = nx;
+            colaZ[fin++] = nz;
+        }
+    }
+}
+
 static void moverEnemigo(Enemigo *e, float dt)
 {
-    float dx = px - e->x, dz = pz - e->z, d = sqrtf(dx * dx + dz * dz);
-    e->ang = anguloDoom(dx, dz);
-    if (d < 1.4f)
+    static const int DX[4] = {1, -1, 0, 0}, DZ[4] = {0, 0, 1, -1};
+    float tx = px, tz = pz, dx, dz, d;
+    float dist = hypotf(px - e->x, pz - e->z);
+    int ve = lineaDeVista(e->x, e->z, px, pz);
+    if (!ve)
+    {
+        int cx = celdaDe(e->x), cz = celdaDe(e->z), k, mejor, bx = cx, bz = cz;
+        if (cx < 0 || cz < 0 || cx >= mapaW || cz >= mapaH)
+            return;
+        mejor = flujo[cz][cx];
+        for (k = 0; k < 4; k++)
+        {
+            int nx = cx + DX[k], nz = cz + DZ[k];
+            if (!esPared(nx, nz) && flujo[nz][nx] < mejor)
+            {
+                mejor = flujo[nz][nx];
+                bx = nx;
+                bz = nz;
+            }
+        }
+        tx = (bx + 0.5f) * CELDA;
+        tz = (bz + 0.5f) * CELDA;
+    }
+    dx = tx - e->x;
+    dz = tz - e->z;
+    d = sqrtf(dx * dx + dz * dz);
+    if (ve && dist < 1.4f)
+    {
+        e->ang = anguloDoom(px - e->x, pz - e->z);
         return;
-    e->x += dx / d * datos[e->tipo].velocidad * dt;
-    e->z += dz / d * datos[e->tipo].velocidad * dt;
+    }
+    if (d > 0.01f)
+    {
+        float vel = e->tipo == ET_ACECHADOR ? velocidadAcechador : datos[e->tipo].velocidad;
+        e->x += dx / d * vel * dt;
+        e->z += dz / d * vel * dt;
+        e->ang = anguloDoom(dx, dz);
+    }
     colisionBordes(&e->x, &e->z, RADIO_ENEMIGO);
 }
 
@@ -268,7 +423,7 @@ static void separarEnemigos(void)
         {
             Enemigo *a = &enemigos[i], *b = &enemigos[j];
             float dx, dz, d, r = 2 * RADIO_ENEMIGO;
-            if (a->estado >= E_MURIENDO || b->estado >= E_MURIENDO)
+            if (a->estado >= E_MURIENDO || b->estado >= E_MURIENDO || a->tipo == ET_ACECHADOR || b->tipo == ET_ACECHADOR)
                 continue;
             dx = b->x - a->x;
             dz = b->z - a->z;
@@ -299,7 +454,7 @@ static void actualizarBolas(float tics, float dt)
                 b->cuadro ^= 1;
                 b->tics += 4;
             }
-            if (fabsf(nx) > ESPACIO || fabsf(nz) > ESPACIO)
+            if (esPared(celdaDe(nx), celdaDe(nz)))
             {
                 b->viva = 2;
                 b->cuadro = 2;
@@ -339,6 +494,7 @@ static void actualizarBolas(float tics, float dt)
 void actualizarEnemigos(float tics, float dt)
 {
     int i;
+    calcularFlujo();
     for (i = 0; i < nEnemigos; i++)
     {
         Enemigo *e = &enemigos[i];
@@ -346,13 +502,41 @@ void actualizarEnemigos(float tics, float dt)
         float dist = hypotf(px - e->x, pz - e->z);
         if (e->luzDisparo > 0)
             e->luzDisparo -= tics;
+        if (e->tipo == ET_ACECHADOR)
+        {
+            if (e->espera > 0)
+            {
+                e->espera -= dt;
+                continue;
+            }
+            if (!teVe(e))
+                continue;
+            moverEnemigo(e, dt);
+            e->ticsCaminar -= tics;
+            if (e->ticsCaminar <= 0)
+            {
+                e->cuadro = (e->cuadro + 1) & 3;
+                e->ticsCaminar = 3;
+            }
+            if (dist < 1.5f)
+            {
+                danarJugador(30);
+                mostrarMensaje("El acechador te alcanzó. Se esconde de nuevo...");
+                e->x = e->inicioX;
+                e->z = e->inicioZ;
+                e->espera = 3.0f;
+            }
+            continue;
+        }
         switch (e->estado)
         {
         case E_QUIETO:
-            if (dist < 12.0f)
+            if (teVe(e) && dist < 14.0f && lineaDeVista(e->x, e->z, px, pz))
                 e->estado = E_PERSEGUIR;
             break;
         case E_PERSEGUIR:
+            if (!teVe(e))
+                break;
             moverEnemigo(e, dt);
             e->ticsCaminar -= tics;
             if (e->ticsCaminar <= 0)
@@ -360,7 +544,7 @@ void actualizarEnemigos(float tics, float dt)
                 e->cuadro = (e->cuadro + 1) & 3;
                 e->ticsCaminar = 4;
             }
-            if (dist < 20.0f && aleatorio() < tics / (e->tipo == ET_IMP ? 35.0f : 45.0f))
+            if (dist < 20.0f && aleatorio() < tics / (e->tipo == ET_IMP ? 35.0f : 45.0f) && lineaDeVista(e->x, e->z, px, pz))
             {
                 e->estado = E_ATACAR;
                 e->paso = 0;
@@ -444,13 +628,43 @@ void dibujarEnemigos(void)
             s = &d->muerte[e->cuadro > 4 ? 4 : e->cuadro];
             break;
         }
+        if (e->tipo == ET_ACECHADOR)
+        {
+            float luz[3];
+            luzEn(e->x, 1.2f, e->z, 0, 0, 0, 0, 0, luz);
+            colorIluminado(0.45f, 0.2f, 0.22f, luz);
+            drawBillboard(&d->rot[e->espera > 0 ? 0 : e->cuadro][r], e->x, 0, e->z, 1.35f);
+            continue;
+        }
         if (e->estado == E_ATACAR && e->paso == d->pasoBrillo)
             glColor3f(1.0f, 1.0f, 0.85f);
+        else if (e->llave >= 0)
+        {
+            float luz[3];
+            luzEn(e->x, 0.8f, e->z, 0, 0, 0, 0, 0, luz);
+            colorIluminado(0.75f, 0.85f, 1.25f, luz);
+        }
         else
-            glColor3f(1, 1, 1);
-        drawBillboard(s, e->x, 0, e->z, 1.0f);
+            colorSprite(e->x, 0.8f, e->z);
+        drawBillboard(s, e->x, 0, e->z, e->escala > 0 ? e->escala : 1.0f);
     }
     glColor3f(1, 1, 1);
     for (i = 0; i < nBolas; i++)
         drawBillboard(&sBola[bolas[i].cuadro], bolas[i].x, bolas[i].y, bolas[i].z, 1.0f);
+}
+
+void lucesEnemigos(void)
+{
+    int i;
+    for (i = 0; i < nBolas; i++)
+        agregarLuz(bolas[i].x, bolas[i].y, bolas[i].z, 1.0f, 0.5f, 0.15f, 4.0f, 1.5f);
+    for (i = 0; i < nEnemigos; i++)
+        if (enemigos[i].llave >= 0 && enemigos[i].estado < E_MURIENDO)
+            agregarLuz(enemigos[i].x, 1.0f, enemigos[i].z, 0.3f, 0.5f, 1.0f, 3.5f, 1.0f + 0.3f * sinf(tiempoJuego * 4.0f));
+    for (i = 0; i < nEnemigos; i++)
+        if (enemigos[i].tipo == ET_ACECHADOR)
+            agregarLuz(enemigos[i].x, 1.6f, enemigos[i].z, 1.0f, 0.1f, 0.05f, 2.6f, 0.45f + 0.15f * sinf(tiempoJuego * 5.0f));
+    for (i = 0; i < nEnemigos; i++)
+        if (enemigos[i].luzDisparo > 0)
+            agregarLuz(enemigos[i].x, ALTURA_OJO, enemigos[i].z, 1.0f, 0.8f, 0.4f, 7.0f, 1.3f);
 }
