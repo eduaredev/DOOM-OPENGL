@@ -10,13 +10,16 @@
 #include "hud.h"
 #include "intro.h"
 #include "tienda.h"
-
+#include "jefe.h"
 #define MAX_FOCOS 32
 #define MAX_APARICIONES 8
 #define MAPA_SEGUNDOS 5.0f
 #define MAPA_ESPERA 60.0f
 #define DURACION_INVISIBLE 60.0f
 #define ESPERA_INVISIBLE 5.0f
+#define DURACION_RALENTIZAR 4.0f
+#define ESPERA_RALENTIZAR 20.0f
+#define ESCALA_RALENTIZAR 0.25f
 
 typedef enum
 {
@@ -31,7 +34,6 @@ int salud = 100;
 float flashDanio = 0.0f;
 float tiempoJuego = 0.0f;
 int monedas = MONEDAS_INICIALES;
-
 static int keys[256];
 static int special[256];
 static int lastTime = 0;
@@ -54,10 +56,16 @@ static int nFocos;
 static char mensaje[128];
 static EstadoHUD hud;
 static int destinoTransicion = -1;
+static float ralentizar = 0.0f;
+static float esperaRalentizar = 0.0f;
+static float tiempoVictoria = 0.0f;
+static int enFinal = 0;
+static float delatado = 0.0f;
 static int faseTransicion;
 
 int jugadorInvisible(void);
 int jugadorOculto(void);
+int jugadorEnOscuridadTotal(void);
 void enemigoSoltoLlave(int color, float x, float z);
 void castigoAltares(void);
 static void activarInvisibilidad(void);
@@ -78,6 +86,10 @@ static void reshape(int w, int h);
 static void abrirMapa(void);
 static void actualizarTransicion(float dt);
 static void reiniciarProgreso(void);
+static void volverAJugar(void);
+static void reintentarJefe(void);
+static void activarRalentizar(void);
+static void actualizarRalentizar(float dt);
 static void update(void);
 static void keyDown(unsigned char k, int x, int y);
 static void keyUp(unsigned char k, int x, int y);
@@ -106,6 +118,7 @@ int main(int argc, char **argv)
     cargarObjetos();
     cargarPuzzles();
     cargarTienda();
+    cargarJefe();
     reiniciarTienda();
     cargarNivel(NIVEL_LOBBY, -1);
     iniciarIntro();
@@ -135,7 +148,12 @@ int jugadorInvisible(void)
 
 int jugadorOculto(void)
 {
-    return jugadorInvisible() || (armaActual == ARMA_LINTERNA && !linternaEncendida());
+    return jugadorInvisible() || (armaActual == ARMA_LINTERNA && !linternaEncendida()) || jugadorEnOscuridadTotal();
+}
+
+int jugadorEnOscuridadTotal(void)
+{
+    return jefeOscuridad() && !linternaEncendida() && delatado <= 0;
 }
 
 void enemigoSoltoLlave(int color, float x, float z)
@@ -263,6 +281,7 @@ static void cargarNivel(int n, int desde)
     reiniciarEnemigos();
     reiniciarObjetos();
     reiniciarPuzzles();
+    reiniciarJefe();
     nFocos = 0;
     nApariciones = 0;
     avisoOscuridad = 0;
@@ -317,6 +336,10 @@ static void cargarNivel(int n, int desde)
                 break;
             case 'm':
                 agregarBotiquin(BOTIQUIN_GRANDE, wx, wz);
+                agregarCuraJefe(wx, wz);
+                break;
+            case 'B':
+                colocarJefe(wx, wz);
                 break;
             case 'u':
                 agregarLlave(LLAVE_ROJA, wx, wz);
@@ -352,6 +375,7 @@ static void cargarNivel(int n, int desde)
                     aparicionZ[nApariciones] = wz;
                     nApariciones++;
                 }
+                agregarAparicionJefe(wx, wz);
                 break;
             }
         }
@@ -362,6 +386,17 @@ static void cargarNivel(int n, int desde)
         aparecerFrentePuerta((char)('0' + desde));
 
     forzarLinterna(nivel->linterna);
+    activarLuzTactica(nivel->tipo == SALA_JEFE);
+    ralentizar = 0;
+    esperaRalentizar = 0;
+    tiempoVictoria = 0;
+    if (nivel->tipo == SALA_JEFE)
+    {
+        float bx, by, bz, ba;
+        posicionJefe(&bx, &by, &bz, &ba);
+        pAngle = atan2f(bx - px, -(bz - pz));
+        mostrarMensaje("Ataca por la espalda: daño doble. [C] Ralentizar  [F] Luz del arma");
+    }
     hud.tiempoIntro = 3.5f;
     hud.mapaVisible = 0;
     if (nivel->linterna)
@@ -443,8 +478,14 @@ void ataqueJugador(float alcance, int danio, int golpe)
     int enemigo, barril;
     float tEnemigo = rayoEnemigos(px, pz, dx, dz, limite, &enemigo);
     float tBarril = rayoBarriles(px, pz, dx, dz, limite, &barril);
+    float tJefe = rayoJefe(px, pz, dx, dz, limite);
 
-    if (enemigo >= 0 && (barril < 0 || tEnemigo < tBarril))
+    if (tJefe < limite && (enemigo < 0 || tJefe < tEnemigo) && (barril < 0 || tJefe < tBarril))
+    {
+        danarJefe(danio);
+        crearEfecto(EF_SANGRE, px + dx * (tJefe - 0.1f), ALTURA_OJO, pz + dz * (tJefe - 0.1f));
+    }
+    else if (enemigo >= 0 && (barril < 0 || tEnemigo < tBarril))
     {
         Enemigo *e = obtenerEnemigo(enemigo);
         danarEnemigo(enemigo, danio);
@@ -456,7 +497,10 @@ void ataqueJugador(float alcance, int danio, int golpe)
         crearEfecto(EF_HUMO, px + dx * (pared - 0.05f), ALTURA_OJO, pz + dz * (pared - 0.05f));
 
     if (!golpe)
+    {
         despertarEnemigos(px, pz, 20.0f);
+        delatado = 1.5f;
+    }
 }
 
 void usarMano(void)
@@ -534,10 +578,70 @@ static void reiniciarProgreso(void)
     mostrarMensaje("Moriste. Todo el progreso se reinició");
 }
 
+static void volverAJugar(void)
+{
+    tiempoVictoria = 0;
+    hud.tiempoVictoria = 0;
+    reiniciarProgreso();
+    destinoTransicion = -1;
+    hud.fundido = 0;
+    hud.tiempoMensaje = 0;
+    enIntro = 1;
+    iniciarIntro();
+}
+
+static void reintentarJefe(void)
+{
+    salud = 100;
+    tiempoInvisible = 0;
+    esperaInvisible = 0;
+    hud.fundido = 1.0f;
+    faseTransicion = 1;
+    destinoTransicion = NIVEL_JEFE;
+    cargarNivel(NIVEL_JEFE, NIVEL_JEFE);
+    mostrarMensaje("Reintentas la pelea. ¡Ataca por la espalda!");
+}
+
+static void activarRalentizar(void)
+{
+    char buf[96];
+    if (nivel->tipo != SALA_JEFE)
+        mostrarMensaje("Ralentizar solo funciona en la sala del jefe");
+    else if (ralentizar > 0)
+        return;
+    else if (esperaRalentizar > 0)
+    {
+        snprintf(buf, sizeof buf, "Ralentizar se recarga en %d s", (int)ceilf(esperaRalentizar));
+        mostrarMensaje(buf);
+    }
+    else
+    {
+        ralentizar = DURACION_RALENTIZAR;
+        mostrarMensaje("RALENTIZAR: el tiempo va más lento");
+    }
+}
+
+static void actualizarRalentizar(float dt)
+{
+    if (ralentizar > 0)
+    {
+        ralentizar -= dt;
+        if (ralentizar <= 0)
+        {
+            ralentizar = 0;
+            esperaRalentizar = ESPERA_RALENTIZAR;
+        }
+    }
+    else if (esperaRalentizar > 0)
+        esperaRalentizar -= dt;
+    hud.ralentizarRestante = ralentizar;
+    hud.ralentizarEspera = esperaRalentizar;
+}
+
 static void update(void)
 {
     int now = glutGet(GLUT_ELAPSED_TIME);
-    float dt = (now - lastTime) / 1000.0f, fx, fz, rx, rz, mx = 0, mz = 0, len, tics;
+    float dt = (now - lastTime) / 1000.0f, dtMundo, fx, fz, rx, rz, mx = 0, mz = 0, len, tics;
     lastTime = now;
     if (dt > 0.1f)
         dt = 0.1f;
@@ -555,6 +659,17 @@ static void update(void)
         return;
     }
 
+    if (enFinal)
+    {
+        if (actualizarFinal(dt))
+        {
+            enFinal = 0;
+            tiempoVictoria = 0.01f;
+            hud.tiempoVictoria = tiempoVictoria;
+        }
+        glutPostRedisplay();
+        return;
+    }
     tiempoJuego += dt;
     if (tiempoMuerte > 0)
     {
@@ -564,12 +679,26 @@ static void update(void)
         {
             tiempoMuerte = 0;
             hud.tiempoMuerte = 0;
-            reiniciarProgreso();
+            if (nivel->tipo == SALA_JEFE)
+                reintentarJefe();
+            else
+                reiniciarProgreso();
         }
         glutPostRedisplay();
         return;
     }
     actualizarTransicion(dt);
+    if (tiempoVictoria > 0)
+    {
+        tiempoVictoria += dt;
+        hud.tiempoVictoria = tiempoVictoria;
+        glutPostRedisplay();
+        return;
+    }
+    actualizarRalentizar(dt);
+    if (delatado > 0)
+        delatado -= dt;
+    dtMundo = ralentizar > 0 ? dt * ESCALA_RALENTIZAR : dt;
 
     if (special[GLUT_KEY_LEFT] || keys['q'])
         pAngle -= VELOCIDAD_GIRO * dt;
@@ -618,6 +747,7 @@ static void update(void)
     }
 
     empujarJugadorEnemigos();
+    empujarJugadorJefe();
     empujarJugadorObjetos();
     empujarJugadorPuzzles();
     colisionBordes(&px, &pz, RADIO_JUGADOR);
@@ -637,9 +767,17 @@ static void update(void)
     }
     tickWeapon(tics, keys[' '] || mouseFire);
     tickRecarga(dt);
-    actualizarEnemigos(tics, dt);
-    actualizarObjetos(tics);
-    actualizarPuzzles(dt);
+    actualizarEnemigos(dtMundo * MOV_VEL_TIC, dtMundo);
+    actualizarObjetos(dtMundo * MOV_VEL_TIC);
+    actualizarPuzzles(dtMundo);
+    actualizarJefe(dtMundo);
+    luzAmbiente = jefeOscuridad() ? 0.015f : nivel->ambiente;
+    if (jefeDerrotado() && tiempoVictoria <= 0 && !enFinal)
+    {
+        enFinal = 1;
+        iniciarFinal();
+        hud.tiempoMensaje = 0;
+    }
     actualizarTienda();
     actualizarInvisibilidad(dt);
 
@@ -681,6 +819,20 @@ static void keyDown(unsigned char k, int x, int y)
             saltarIntro();
         return;
     }
+    if (enFinal)
+    {
+        if (k == 13 || k == ' ')
+            saltarFinal();
+        return;
+    }
+    if (tiempoVictoria > 0)
+    {
+        if (tiempoVictoria > 2.0f && (k == 's' || k == 'S'))
+            volverAJugar();
+        else if (tiempoVictoria > 2.0f && (k == 'n' || k == 'N'))
+            exit(0);
+        return;
+    }
     if (k >= 'A' && k <= 'Z')
         k = k - 'A' + 'a';
     if (tiendaAbierta())
@@ -714,6 +866,8 @@ static void keyDown(unsigned char k, int x, int y)
     }
     if (k == 'm')
         abrirMapa();
+    if (k == 'c')
+        activarRalentizar();
     if (k == 'n')
         cargarNivel(nivelActual, -1);
     keys[k] = 1;
@@ -760,10 +914,15 @@ static void mouseButton(int button, int state, int x, int y)
 {
     (void)x;
     (void)y;
-    if (enIntro)
+    if (enIntro || enFinal)
     {
         if (button == GLUT_LEFT_BUTTON && state == GLUT_DOWN)
-            saltarIntro();
+        {
+            if (enIntro)
+                saltarIntro();
+            else
+                saltarFinal();
+        }
         return;
     }
     if (button == GLUT_LEFT_BUTTON)
@@ -776,10 +935,12 @@ static void prepararLuces(void)
 {
     int i;
     limpiarLuces();
-    lucesObjetos();
+    if (!jefeOscuridad())
+        lucesObjetos();
     lucesEnemigos();
     lucesPuzzles();
-    for (i = 0; i < nFocos; i++)
+    lucesJefe();
+    for (i = 0; i < nFocos && !jefeOscuridad(); i++)
     {
         if (focoTipo[i] == FOCO_TENUE)
             agregarLuz(focoX[i], PARED - 1.2f, focoZ[i], 0.45f, 0.55f, 0.9f, 4.5f, 0.5f);
@@ -822,6 +983,12 @@ static void display(void)
         glutSwapBuffers();
         return;
     }
+    if (enFinal)
+    {
+        dibujarFinal();
+        glutSwapBuffers();
+        return;
+    }
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glMatrixMode(GL_PROJECTION);
@@ -849,6 +1016,7 @@ static void display(void)
     dibujarParedes();
     dibujarFocos();
     dibujarPuzzles();
+    dibujarJefe();
 
     glEnable(GL_TEXTURE_2D);
     glEnable(GL_ALPHA_TEST);

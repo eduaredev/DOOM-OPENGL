@@ -4,7 +4,7 @@ const Nivel niveles[] = {
     {"LOBBY", "Elige una puerta o visita la tienda", SALA_LOBBY, 0.50f, 0.0f, 2, 0, 1, 0,
         {{0.55f, 0.52f, 0.48f}, {0.48f, 0.50f, 0.52f}, {0.60f, 0.55f, 0.45f}},
         {0.42f, 0.36f, 0.30f}, {0.35f, 0.30f, 0.25f}, {0.30f, 0.30f, 0.34f},
-        {"BIENVENIDO A LA ESTACIÓN ARES-7\n\nCompleta las cuatro salas en el orden que quieras.\nEmpiezas con 50 monedas y cada sala te da 25 más.\nEn la TIENDA de la derecha hay curación y un objeto especial.\nLa puerta del fondo lleva al jefe... está sellada.\n\n[1] Pistola  [2] Mano  [3] Metralleta  [V] Invisibilidad  [M] Mapa", NULL},
+        {"BIENVENIDO A LA ESTACIÓN ARES-7\n\nCompleta las cuatro salas en el orden que quieras.\nEmpiezas con 100 monedas y cada sala te da 25 más.\nEn la TIENDA de la derecha hay curación y un objeto especial.\nLa puerta del fondo lleva al jefe: se abre al completar las cuatro salas.\n\n[1] Pistola  [2] Mano  [3] Metralleta  [V] Invisibilidad  [M] Mapa\n[C] Ralentizar (solo contra el jefe)", NULL},
         {
             "####1###2###3###4####",
             "#...................#",
@@ -123,6 +123,31 @@ const Nivel niveles[] = {
             "############################X##",
             NULL
         }},
+    {"SALA FINAL: EL JEFE", "Derrota a la cabeza. Atácala por la espalda para hacer daño doble", SALA_JEFE, 0.30f, 0.0f, 2, 0, 0, 1,
+        {{0.30f, 0.12f, 0.12f}, {0.22f, 0.20f, 0.24f}, {0.35f, 0.18f, 0.15f}},
+        {0.25f, 0.18f, 0.18f}, {0.18f, 0.14f, 0.15f}, {0.15f, 0.12f, 0.13f},
+        {NULL},
+        {
+            "######################",
+            "#L......Zz..zZ......L#",
+            "#....................#",
+            "#..m.....B..........m#",
+            "#..##............##..#",
+            "#..##....L..L....##..#",
+            "#....................#",
+            "#z..................z#",
+            "#.......##..##.......#",
+            "#.......##..##.......#",
+            "#L..................L#",
+            "#....................#",
+            "#..##............##..#",
+            "#..##............##..#",
+            "#....................#",
+            "#z.m......P......m..z#",
+            "#L..................L#",
+            "######################",
+            NULL
+        }},
 };
 const int NUM_NIVELES = (int)(sizeof niveles / sizeof niveles[0]);
 int nivelActual = 0;
@@ -195,7 +220,7 @@ int estadoPuerta(char c)
     if (c == 'X')
         return salaTerminada ? 1 : 0;
     if (c == 'J')
-        return 3;
+        return (ACCESO_LIBRE_JEFE || (completado[1] && completado[2] && completado[3] && completado[4])) ? 1 : 3;
     return 0;
 }
 
@@ -203,6 +228,8 @@ int destinoPuerta(char c)
 {
     if (c >= '1' && c <= '4')
         return c - '0';
+    if (c == 'J')
+        return NIVEL_JEFE;
     return NIVEL_LOBBY;
 }
 
@@ -215,6 +242,14 @@ void colorPuerta(char c, float out[3])
         {0.75f, 0.4f, 1.0f},
         {1.0f, 0.85f, 0.3f}};
     int k = (c >= '1' && c <= '4') ? c - '1' : 4;
+    if (c == 'J' && estadoPuerta(c) == 1)
+    {
+        float b = 0.55f + 0.35f * sinf(tiempoJuego * 4.0f);
+        out[0] = b * 1.8f;
+        out[1] = b * 0.5f;
+        out[2] = b * 0.1f;
+        return;
+    }
     if (c == 'J')
     {
         float b = 0.35f + 0.15f * sinf(tiempoJuego * 1.5f);

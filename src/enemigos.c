@@ -3,7 +3,7 @@
 #include "escenario.h"
 #include "niveles.h"
 #include "iluminacion.h"
-#define MAX_ENEMIGOS 32
+#define MAX_ENEMIGOS 128
 #define MAX_BOLAS 32
 #define RADIO_ENEMIGO (20.0f * DU)
 
@@ -177,7 +177,7 @@ void agregarGuardian(float x, float z, int llave)
 static int teVe(const Enemigo *e)
 {
     float dist = hypotf(px - e->x, pz - e->z);
-    if (jugadorInvisible())
+    if (jugadorInvisible() || jugadorEnOscuridadTotal())
         return 0;
     if (jugadorOculto() && dist > 2.5f)
         return 0;

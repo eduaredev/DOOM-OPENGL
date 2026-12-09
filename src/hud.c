@@ -1,4 +1,5 @@
 #include "hud.h"
+#include "jefe.h"
 #include "niveles.h"
 #include "arma.h"
 #include "enemigos.h"
@@ -20,6 +21,9 @@ void capa(float r, float g, float b, float a);
 static void dibujarPanel(const char *t);
 static void dibujarMapa(float segundos);
 void dibujarHUD(const EstadoHUD *e);
+static void dibujarRalentizar(float restante);
+static void dibujarBarraJefe(const EstadoHUD *e);
+static void dibujarVictoria(float t);
 
 static void aLatin1(const char *s, char *out, int max)
 {
@@ -261,6 +265,8 @@ void dibujarHUD(const EstadoHUD *e)
     if (distanciaAcechador() >= 0 && distanciaAcechador() < 8.0f)
         capa(0.6f, 0, 0, (1.0f - distanciaAcechador() / 8.0f) * 0.28f * (0.55f + 0.45f * sinf(tiempoJuego * 9.0f)));
     capa(1.0f, 0.85f, 0.2f, e->flashBonus);
+    if (e->ralentizarRestante > 0)
+        dibujarRalentizar(e->ralentizarRestante);
 
     if (e->mapaVisible > 0)
         dibujarMapa(e->mapaVisible);
@@ -293,7 +299,19 @@ void dibujarHUD(const EstadoHUD *e)
         snprintf(buf, sizeof buf, "[3] METRALLETA  %d/%d", balasMetralleta, CARGADOR_METRALLETA);
     else
         snprintf(buf, sizeof buf, "[F] LUZ %s  (sin balas)", linternaEncendida() ? "ON" : "OFF");
-    texto(winW / 2 - 90, 18, buf, GLUT_BITMAP_HELVETICA_18);
+    if (armaActual == ARMA_METRALLETA && enfriamientoMetralleta() > 0)
+    {
+        snprintf(buf, sizeof buf, "[3] SOBRECALENTADA %d s", (int)ceilf(enfriamientoMetralleta()));
+        textoColor(winW / 2 - 90, 18, buf, GLUT_BITMAP_HELVETICA_18, 1, 0.3f, 0.2f);
+    }
+    else
+        texto(winW / 2 - 90, 18, buf, GLUT_BITMAP_HELVETICA_18);
+    if (armaActual == ARMA_METRALLETA)
+    {
+        float c = calorMetralleta(), x0 = winW / 2 - 90.0f;
+        rectangulo(x0, 6, x0 + 170, 11, 0.2f, 0.2f, 0.2f, 0.8f);
+        rectangulo(x0, 6, x0 + 170 * c, 11, 1.0f, 1.0f - c * 0.8f, 0.1f, 0.95f);
+    }
     if (llave >= 0)
     {
         float c[3];
@@ -340,6 +358,8 @@ void dibujarHUD(const EstadoHUD *e)
         textoCentrado(winH - 90, "Algo se acerca...", GLUT_BITMAP_HELVETICA_18, 1, 0.3f, 0.25f);
     if (armaActual == ARMA_LINTERNA && !linternaEncendida())
         textoCentrado(winH - 115, "Luz apagada: te ocultas en la oscuridad", GLUT_BITMAP_HELVETICA_12, 0.6f, 0.7f, 0.9f);
+    if (nivel->tipo == SALA_JEFE)
+        dibujarBarraJefe(e);
     if (vivos > 0)
     {
         snprintf(buf, sizeof buf, "ENEMIGOS %d", vivos);
@@ -380,9 +400,73 @@ void dibujarHUD(const EstadoHUD *e)
         float k = 1.0f - e->tiempoMuerte / 3.0f;
         capa(0.5f, 0.0f, 0.0f, 0.35f + 0.4f * k);
         textoCentrado(winH / 2 + 20, "HAS MUERTO", GLUT_BITMAP_TIMES_ROMAN_24, 1, 0.25f, 0.2f);
-        textoCentrado(winH / 2 - 15, "Perdiste todo el progreso: vuelves al lobby desde cero", GLUT_BITMAP_HELVETICA_18, 1, 0.85f, 0.8f);
+        if (nivel->tipo == SALA_JEFE)
+            textoCentrado(winH / 2 - 15, "Reintentas la pelea contra el jefe. Conservas tu progreso", GLUT_BITMAP_HELVETICA_18, 1, 0.85f, 0.8f);
+        else
+            textoCentrado(winH / 2 - 15, "Perdiste todo el progreso: vuelves al lobby desde cero", GLUT_BITMAP_HELVETICA_18, 1, 0.85f, 0.8f);
         capa(0, 0, 0, k > 0.75f ? (k - 0.75f) * 4.0f : 0);
     }
+    if (e->tiempoVictoria > 0)
+        dibujarVictoria(e->tiempoVictoria);
     capa(0, 0, 0, e->fundido);
     terminar2D();
+}
+
+static void dibujarRalentizar(float restante)
+{
+    int i;
+    float k = restante > 3.6f ? (4.0f - restante) * 2.5f : (restante < 0.4f ? restante * 2.5f : 1.0f);
+    capa(0.1f, 0.9f, 0.6f, 0.10f * k);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    for (i = 0; i < 6; i++)
+    {
+        float y = fmodf(tiempoJuego * 40.0f + i * winH / 6.0f, (float)winH);
+        rectangulo(0, y, (float)winW, y + 2, 0.2f, 1.0f, 0.8f, 0.10f * k);
+    }
+    rectangulo(0, 0, 14, (float)winH, 1.0f, 0.2f, 0.6f, 0.25f * k);
+    rectangulo((float)winW - 14, 0, (float)winW, (float)winH, 0.2f, 1.0f, 0.9f, 0.25f * k);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
+static void dibujarBarraJefe(const EstadoHUD *e)
+{
+    char buf[96];
+    float ancho = winW * 0.5f, x0 = (winW - ancho) / 2, y0 = winH - 110.0f, f = jefeVidaFraccion();
+    if (jefePresente())
+    {
+        rectangulo(x0 - 3, y0 - 3, x0 + ancho + 3, y0 + 17, 0, 0, 0, 0.7f);
+        if (jefeEscudo())
+            rectangulo(x0, y0, x0 + ancho * f, y0 + 14, 0.45f, 0.4f, 1.0f, 0.95f);
+        else
+            rectangulo(x0, y0, x0 + ancho * f, y0 + 14, 0.85f, 0.1f + 0.1f * sinf(tiempoJuego * 6), 0.08f, 0.95f);
+        rectangulo(x0 + ancho * 0.25f - 1, y0, x0 + ancho * 0.25f + 1, y0 + 14, 1, 1, 1, 0.5f);
+        rectangulo(x0 + ancho * 0.50f - 1, y0, x0 + ancho * 0.50f + 1, y0 + 14, 1, 1, 1, 0.5f);
+        rectangulo(x0 + ancho * 0.75f - 1, y0, x0 + ancho * 0.75f + 1, y0 + 14, 1, 1, 1, 0.5f);
+        textoCentrado((int)y0 + 24, nombreFaseJefe(), GLUT_BITMAP_HELVETICA_18, 1, 0.45f, 0.35f);
+        snprintf(buf, sizeof buf, "Expresión: %s", nombreExpresionJefe());
+        textoCentrado((int)y0 - 18, buf, GLUT_BITMAP_HELVETICA_12, 0.85f, 0.85f, 0.85f);
+    }
+    if (e->ralentizarRestante > 0)
+        snprintf(buf, sizeof buf, "[C] RALENTIZAR ACTIVO %.1f s", e->ralentizarRestante);
+    else if (e->ralentizarEspera > 0)
+        snprintf(buf, sizeof buf, "[C] RALENTIZAR en %d s", (int)ceilf(e->ralentizarEspera));
+    else
+        snprintf(buf, sizeof buf, "[C] RALENTIZAR LISTO");
+    textoColor(winW / 2 - 90, 55, buf, GLUT_BITMAP_HELVETICA_12, 0.3f, 1.0f, 0.8f);
+    if (jefeOscuridad() && !linternaEncendida())
+        textoCentrado(winH - 135, "Luz apagada: no te ven, pero disparar te delata. [F] encender", GLUT_BITMAP_HELVETICA_12, 0.6f, 0.7f, 0.9f);
+}
+
+static void dibujarVictoria(float t)
+{
+    float k = t > 1.5f ? 1.0f : t / 1.5f;
+    capa(0, 0, 0, 0.75f * k);
+    textoCentrado(winH / 2 + 60, "¡VICTORIA!", GLUT_BITMAP_TIMES_ROMAN_24, 1, 0.85f, 0.3f);
+    textoCentrado(winH / 2 + 20, "Derrotaste a la cabeza y salvaste la estación ARES-7", GLUT_BITMAP_HELVETICA_18, 1, 1, 1);
+    if (t > 2.0f)
+    {
+        textoCentrado(winH / 2 - 30, "¿Quieres volver a jugar?", GLUT_BITMAP_HELVETICA_18, 1, 1, 0.7f);
+        textoCentrado(winH / 2 - 65, "[S] Sí, reiniciar el juego          [N] No, salir", GLUT_BITMAP_HELVETICA_18, 0.7f, 0.9f, 0.7f);
+    }
 }

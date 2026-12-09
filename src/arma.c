@@ -25,6 +25,9 @@ static int recargando = 0;
 static float tRecarga = 0.0f;
 static TipoArma armaGuardada = ARMA_PISTOLA;
 static int encendida = 1;
+static int luzTactica;
+static float calor;
+static float sobrecalentada;
 static int soltar = 0;
 static Sprite sPisA, sPisB, sPisC, sFlash;
 static Sprite sPung[4];
@@ -34,6 +37,8 @@ static const int durPistola[] = {0, 4, 6, 4, 5};
 static const int durMano[] = {0, 4, 4, 5, 4, 5};
 static const int durMetralleta[] = {0, 4, 4};
 
+float calorMetralleta(void);
+float enfriamientoMetralleta(void);
 void cargarArma(void);
 static int ultimoPaso(void);
 static int duracion(WState s);
@@ -48,6 +53,8 @@ void forzarLinterna(int activar);
 void reiniciarArmas(void);
 void alternarLinterna(void);
 int linternaEncendida(void);
+void activarLuzTactica(int activar);
+int luzTacticaActiva(void);
 int armaFogonazo(void);
 void iniciarRecarga(void);
 void tickWeapon(float tics, int fireHeld);
@@ -60,6 +67,16 @@ static void ellipse(float cx, float cy, float rx, float ry);
 static void resplandor(float cx, float cy, float rx, float ry, float alfa);
 static void drawShapeHand(float ox, float oy, int flash);
 void dibujarArma(float balanceo, float cant_balanceo);
+
+float calorMetralleta(void)
+{
+    return calor;
+}
+
+float enfriamientoMetralleta(void)
+{
+    return sobrecalentada;
+}
 
 void cargarArma(void)
 {
@@ -110,11 +127,18 @@ static void accionArma(void)
 {
     if (armaActual == ARMA_METRALLETA)
     {
-        if (balasMetralleta <= 0)
+        if (balasMetralleta <= 0 || sobrecalentada > 0)
             return;
         flashTics = 4;
         balasMetralleta--;
         ataqueJugador(64.0f, 5 * (rand() % 3 + 1), 0);
+        calor += CALOR_POR_DISPARO;
+        if (calor >= 1.0f)
+        {
+            calor = 1.0f;
+            sobrecalentada = ENFRIAMIENTO_METRALLETA;
+            mostrarMensaje("¡La metralleta se sobrecalentó! Espera 7 segundos");
+        }
     }
     else if (armaActual == ARMA_PISTOLA)
     {
@@ -191,17 +215,34 @@ void reiniciarArmas(void)
     flashTics = 0;
     bajarCambio = 96.0f;
     encendida = 1;
+    luzTactica = 0;
+    calor = 0;
+    sobrecalentada = 0;
 }
 
 void alternarLinterna(void)
 {
-    if (armaActual == ARMA_LINTERNA)
+    if (armaActual == ARMA_LINTERNA || luzTactica)
         encendida = !encendida;
 }
 
 int linternaEncendida(void)
 {
-    return armaActual == ARMA_LINTERNA && encendida;
+    if (!encendida)
+        return 0;
+    return armaActual == ARMA_LINTERNA || (luzTactica && armaActual != ARMA_MANO);
+}
+
+void activarLuzTactica(int activar)
+{
+    if (activar && !luzTactica)
+        encendida = 1;
+    luzTactica = activar;
+}
+
+int luzTacticaActiva(void)
+{
+    return luzTactica;
 }
 
 int armaFogonazo(void)
@@ -246,6 +287,17 @@ void tickWeapon(float tics, int fireHeld)
         soltar = 0;
     if (wState == W_READY)
     {
+        if (fireHeld && armaActual == ARMA_METRALLETA && sobrecalentada > 0)
+        {
+            if (!soltar)
+            {
+                char buf[64];
+                snprintf(buf, sizeof buf, "La metralleta se está enfriando: %d s", (int)ceilf(sobrecalentada));
+                mostrarMensaje(buf);
+            }
+            soltar = 1;
+            return;
+        }
         if (fireHeld && !recargando && !(armaActual == ARMA_MANO && soltar))
         {
             if (armaActual == ARMA_MANO)
@@ -262,7 +314,7 @@ void tickWeapon(float tics, int fireHeld)
     {
         if ((int)wState == ultimoPaso())
         {
-            if (fireHeld && usaBalas() && *municion() > 0 && armaDeseada == armaActual)
+            if (fireHeld && usaBalas() && *municion() > 0 && armaDeseada == armaActual && !(armaActual == ARMA_METRALLETA && sobrecalentada > 0))
                 setWeapon(W_FIRE1);
             else
                 wState = W_READY;
@@ -274,6 +326,22 @@ void tickWeapon(float tics, int fireHeld)
 
 void tickRecarga(float dt)
 {
+    if (sobrecalentada > 0)
+    {
+        sobrecalentada -= dt;
+        if (sobrecalentada <= 0)
+        {
+            sobrecalentada = 0;
+            calor = 0;
+            mostrarMensaje("La metralleta se enfrió");
+        }
+    }
+    else if (calor > 0 && (wState == W_READY || armaActual != ARMA_METRALLETA))
+    {
+        calor -= ENFRIADO_POR_SEGUNDO * dt;
+        if (calor < 0)
+            calor = 0;
+    }
     if (!recargando)
         return;
     tRecarga += dt;
@@ -462,6 +530,13 @@ void dibujarArma(float balanceo, float cant_balanceo)
             luz[1] += 0.3f;
             luz[2] += 0.3f;
         }
+        if (armaActual == ARMA_METRALLETA && calor > 0)
+        {
+            float rojo = sobrecalentada > 0 ? 0.5f + 0.3f * sinf(tiempoJuego * 8.0f) : 0.0f;
+            luz[0] += calor * 0.4f + rojo;
+            luz[1] *= 1.0f - 0.55f * calor;
+            luz[2] *= 1.0f - 0.7f * calor;
+        }
         colorIluminado(1, 1, 1, luz);
         if (jugadorInvisible())
             glColor4f(0.25f, 0.28f, 0.38f, 0.45f);
@@ -469,7 +544,7 @@ void dibujarArma(float balanceo, float cant_balanceo)
         glColor3f(1, 1, 1);
         if (armaActual == ARMA_METRALLETA && flashTics > 0 && sChgF[cuadroFogonazo].ok)
             drawPSprite(&sChgF[cuadroFogonazo], sx, sy);
-        if (armaActual == ARMA_LINTERNA && encendida)
+        if (linternaEncendida() && armaActual != ARMA_METRALLETA && !(armaActual == ARMA_PISTOLA && flashTics > 0))
         {
             glDisable(GL_TEXTURE_2D);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE);

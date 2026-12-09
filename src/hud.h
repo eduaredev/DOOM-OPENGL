@@ -15,6 +15,9 @@ typedef struct
     float invisibleRestante;
     float invisibleEspera;
     float tiempoMuerte;
+    float ralentizarRestante;
+    float ralentizarEspera;
+    float tiempoVictoria;
 } EstadoHUD;
 
 void iniciar2D(void);

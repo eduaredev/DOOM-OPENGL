@@ -2,7 +2,6 @@
 #include "sprite.h"
 #include "enemigos.h"
 #include "iluminacion.h"
-
 #define MAX_LAMPARAS 16
 #define MAX_BARRILES 16
 #define MAX_EFECTOS 64

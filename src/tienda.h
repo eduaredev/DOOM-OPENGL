@@ -8,9 +8,9 @@
 #define OBJ_ARMADURA 2
 #define OBJ_CURACION 3
 #define NUM_OBJETOS 4
-#define MONEDAS_INICIALES 90
+#define MONEDAS_INICIALES 80
 #define CURACION_SALUD 40
-#define MONEDAS_POR_SALA 30
+#define MONEDAS_POR_SALA 25
 
 void cargarTienda(void);
 void reiniciarTienda(void);

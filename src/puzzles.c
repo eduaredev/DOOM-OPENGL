@@ -5,7 +5,6 @@
 #include "iluminacion.h"
 #include "enemigos.h"
 #include "tienda.h"
-
 #define MAX_PIEZAS 16
 #define MAX_LLAVES 8
 #define MAX_TRAMPAS 32

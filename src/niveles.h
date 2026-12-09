@@ -7,6 +7,7 @@
 #define MAX_MAPA_H 32
 #define NIVEL_LOBBY 0
 #define NIVEL_OSCURO 4
+#define NIVEL_JEFE 5
 
 typedef enum
 {
@@ -14,7 +15,8 @@ typedef enum
     SALA_COMBATE,
     SALA_LLAVES,
     SALA_CODIGO,
-    SALA_OSCURA
+    SALA_OSCURA,
+    SALA_JEFE
 } TipoSala;
 
 typedef struct

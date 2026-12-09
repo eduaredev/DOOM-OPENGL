@@ -1,6 +1,5 @@
 #include "iluminacion.h"
 #include "escenario.h"
-
 #define MAX_LUCES 64
 #define LINTERNA_ALCANCE 15.0f
 #define LINTERNA_COS_INTERIOR 0.93f
@@ -15,8 +14,10 @@ float luzAmbiente = 1.0f;
 static Luz luces[MAX_LUCES];
 static int nLuces;
 static int linternaActiva;
+static int sinSombras;
 static float lx, ly, lz, ldx, ldy, ldz;
 
+void luzSinSombra(float x, float y, float z, float nx, float ny, float nz, float out[3]);
 void limpiarLuces(void);
 void agregarLuz(float x, float y, float z, float r, float g, float b, float radio, float intensidad);
 void configurarLinterna(int activa, float x, float y, float z, float dx, float dy, float dz);
@@ -26,6 +27,13 @@ static void sumarLinterna(float x, float y, float z, float nx, float ny, float n
 void luzEn(float x, float y, float z, float nx, float ny, float nz, float ox, float oz, float out[3]);
 void colorIluminado(float r, float g, float b, const float luz[3]);
 void colorSprite(float x, float y, float z);
+
+void luzSinSombra(float x, float y, float z, float nx, float ny, float nz, float out[3])
+{
+    sinSombras = 1;
+    luzEn(x, y, z, nx, ny, nz, 0, 0, out);
+    sinSombras = 0;
+}
 
 void limpiarLuces(void)
 {
@@ -101,9 +109,12 @@ static void sumarLinterna(float x, float y, float z, float nx, float ny, float n
     }
     if (cosAng < LINTERNA_COS_EXTERIOR)
         return;
-    puntoPrueba(x, z, ox, oz, lx, lz, &qx, &qz);
-    if (!lineaDeVista(lx, lz, qx, qz))
-        return;
+    if (!sinSombras)
+    {
+        puntoPrueba(x, z, ox, oz, lx, lz, &qx, &qz);
+        if (!lineaDeVista(lx, lz, qx, qz))
+            return;
+    }
     foco = (cosAng - LINTERNA_COS_EXTERIOR) / (LINTERNA_COS_INTERIOR - LINTERNA_COS_EXTERIOR);
     if (foco > 1)
         foco = 1;
@@ -128,9 +139,12 @@ void luzEn(float x, float y, float z, float nx, float ny, float nz, float ox, fl
         if (d2 >= l->radio * l->radio)
             continue;
         d = sqrtf(d2) + 1e-4f;
-        puntoPrueba(x, z, ox, oz, l->x, l->z, &qx, &qz);
-        if (!lineaDeVista(l->x, l->z, qx, qz))
-            continue;
+        if (!sinSombras)
+        {
+            puntoPrueba(x, z, ox, oz, l->x, l->z, &qx, &qz);
+            if (!lineaDeVista(l->x, l->z, qx, qz))
+                continue;
+        }
         a = 1.0f - d / l->radio;
         a *= a * l->intensidad * lambert(nx, ny, nz, dx, dy, dz, d);
         out[0] += l->r * a;

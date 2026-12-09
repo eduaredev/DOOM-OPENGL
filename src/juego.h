@@ -17,6 +17,9 @@
 #define VELOCIDAD_GIRO 2.5f
 #define SENS_MOUSE 0.004f
 #define MOV_VEL_TIC 35.0f
+#ifndef ACCESO_LIBRE_JEFE
+#define ACCESO_LIBRE_JEFE 0
+#endif
 
 extern int winW, winH;
 extern float px, pz, pAngle;
@@ -33,6 +36,7 @@ void mostrarMensaje(const char *m);
 void completarSala(const char *m);
 int jugadorInvisible(void);
 int jugadorOculto(void);
+int jugadorEnOscuridadTotal(void);
 void castigoAltares(void);
 void enemigoSoltoLlave(int color, float x, float z);
 

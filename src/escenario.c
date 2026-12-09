@@ -1,7 +1,6 @@
 #include "escenario.h"
 #include "niveles.h"
 #include "iluminacion.h"
-
 #define MAX_SUB 4
 #define FILAS_PARED 8
 
@@ -29,10 +28,8 @@ float rayoPared(float x, float z, float dx, float dz, float maxd, int *hcx, int 
     int sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
     float tdx = dx != 0 ? fabsf(CELDA / dx) : 1e30f;
     float tdz = dz != 0 ? fabsf(CELDA / dz) : 1e30f;
-    float nx = dx > 0 ? ((cx + 1) * CELDA - x) / dx : dx < 0 ? (cx * CELDA - x) / dx
-                                                             : 1e30f;
-    float nz = dz > 0 ? ((cz + 1) * CELDA - z) / dz : dz < 0 ? (cz * CELDA - z) / dz
-                                                             : 1e30f;
+    float nx = dx > 0 ? ((cx + 1) * CELDA - x) / dx : dx < 0 ? (cx * CELDA - x) / dx : 1e30f;
+    float nz = dz > 0 ? ((cz + 1) * CELDA - z) / dz : dz < 0 ? (cz * CELDA - z) / dz : 1e30f;
     for (;;)
     {
         float t;
@@ -78,10 +75,8 @@ int lineaDeVista(float x0, float z0, float x1, float z1)
     int sx = dx > 0 ? 1 : -1, sz = dz > 0 ? 1 : -1;
     float tdx = dx != 0 ? fabsf(CELDA / dx) : 1e30f;
     float tdz = dz != 0 ? fabsf(CELDA / dz) : 1e30f;
-    float nx = dx > 0 ? ((cx + 1) * CELDA - x0) / dx : dx < 0 ? (cx * CELDA - x0) / dx
-                                                              : 1e30f;
-    float nz = dz > 0 ? ((cz + 1) * CELDA - z0) / dz : dz < 0 ? (cz * CELDA - z0) / dz
-                                                              : 1e30f;
+    float nx = dx > 0 ? ((cx + 1) * CELDA - x0) / dx : dx < 0 ? (cx * CELDA - x0) / dx : 1e30f;
+    float nz = dz > 0 ? ((cz + 1) * CELDA - z0) / dz : dz < 0 ? (cz * CELDA - z0) / dz : 1e30f;
     while (!(cx == ex && cz == ez) && guardia++ < 96)
     {
         if (nx < nz)
@@ -325,31 +320,19 @@ static void caraPared(int cx, int cz, int dx, int dz)
     const float *p = nivel->pared[h];
     if (dx == 1)
     {
-        ax = x1;
-        az = z0;
-        bx = x1;
-        bz = z1;
+        ax = x1; az = z0; bx = x1; bz = z1;
     }
     else if (dx == -1)
     {
-        ax = x0;
-        az = z1;
-        bx = x0;
-        bz = z0;
+        ax = x0; az = z1; bx = x0; bz = z0;
     }
     else if (dz == 1)
     {
-        ax = x1;
-        az = z1;
-        bx = x0;
-        bz = z1;
+        ax = x1; az = z1; bx = x0; bz = z1;
     }
     else
     {
-        ax = x0;
-        az = z0;
-        bx = x1;
-        bz = z0;
+        ax = x0; az = z0; bx = x1; bz = z0;
     }
     if (esPuerta(c))
     {
