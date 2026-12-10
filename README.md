@@ -53,3 +53,22 @@ Se necesita MSYS2 con gcc y freeglut. Desde la carpeta del proyecto, ejecuta:
 ```
 .\build.bat
 ```
+
+## Compilar y ejecutar (Mac)
+
+Requisitos
+```
+brew install cmake freeglut
+```
+## Instalar XQuartz (https://www.xquartz.org): freeglut en Mac lo necesita para abrir la ventana
+
+## Compilar
+```
+cmake -S . -B build
+cmake --build build
+```
+
+## Jugar (desde la carpeta del proyecto, para que encuentre assets/)
+```
+./bin/Doom
+```
